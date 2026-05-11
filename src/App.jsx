@@ -1,5 +1,4 @@
 import { useState, useRef, useEffect } from 'react'
-import Papa from 'papaparse'
 
 // -- Icons (inline SVG, no deps) ------------------------------------------
 
@@ -106,9 +105,9 @@ function Bar({ pct, cls, mini }) {
   )
 }
 
-function ResultCard({ result, onCopy, copied, idPrefix = 'r' }) {
+function ResultCard({ result, onCopy, copied }) {
   const cls = result.classification
-  const fid = `${idPrefix}-fu`
+  const fid = 'r-fu'
   const animScore = useCountUp(result.need_intensity, true)
 
   return (
@@ -226,7 +225,7 @@ function ResultCard({ result, onCopy, copied, idPrefix = 'r' }) {
 
 function AudioStrip({ onTranscript }) {
   const [file, setFile] = useState(null)
-  const [status, setStatus] = useState('idle') // idle | transcribing | done | error
+  const [status, setStatus] = useState('idle')
   const [notice, setNotice] = useState('')
   const inputRef = useRef(null)
 
@@ -343,43 +342,31 @@ function AudioStrip({ onTranscript }) {
 // -- Main App -----------------------------------------------------------------
 
 export default function App() {
-  const [mode, setMode] = useState('single')
-
-  // Single mode
   const [conversation, setConversation] = useState('')
   const [result, setResult] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [copied, setCopied] = useState(null)
 
-  // Batch mode
-  const [csvRows, setCsvRows] = useState(null)
-  const [csvError, setCsvError] = useState(null)
-  const [batchResults, setBatchResults] = useState([])
-  const [batchProcessing, setBatchProcessing] = useState(false)
-  const [batchProgress, setBatchProgress] = useState({ done: 0, total: 0 })
-  const [expandedRow, setExpandedRow] = useState(null)
-  const csvInputRef = useRef(null)
-
-  async function classify(text) {
-    const resp = await fetch('/api/classify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversation: text })
-    })
-    const data = await resp.json()
-    if (!resp.ok) throw new Error(data.error || 'Classification failed.')
-    return data
-  }
-
   async function handleClassify() {
     if (!conversation.trim()) { setError('Paste a conversation or transcribe an audio file first.'); return }
     setError(null)
     setResult(null)
     setLoading(true)
-    try { setResult(await classify(conversation)) }
-    catch (err) { setError(err.message) }
-    finally { setLoading(false) }
+    try {
+      const resp = await fetch('/api/classify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversation })
+      })
+      const data = await resp.json()
+      if (!resp.ok) throw new Error(data.error || 'Classification failed.')
+      setResult(data)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
   }
 
   function handleCopy(text, id) {
@@ -389,258 +376,46 @@ export default function App() {
     })
   }
 
-  function handleCSVFile(f) {
-    setCsvError(null)
-    setCsvRows(null)
-    setBatchResults([])
-    Papa.parse(f, {
-      header: true,
-      skipEmptyLines: true,
-      complete: parsed => {
-        const cols = parsed.meta.fields || []
-        if (!cols.includes('conversation')) {
-          setCsvError('CSV must have a "conversation" column. Optional: "id", "name".')
-          return
-        }
-        if (parsed.data.length === 0) { setCsvError('CSV has no data rows.'); return }
-        setCsvRows(parsed.data)
-      },
-      error: err => setCsvError(`Parse error: ${err.message}`)
-    })
-  }
-
-  async function handleBatchClassify() {
-    if (!csvRows?.length) return
-    setBatchResults([])
-    setBatchProcessing(true)
-    setBatchProgress({ done: 0, total: csvRows.length })
-    const acc = []
-    for (let i = 0; i < csvRows.length; i++) {
-      setBatchProgress({ done: i, total: csvRows.length })
-      try {
-        const r = await classify(csvRows[i].conversation)
-        acc.push({ ...csvRows[i], result: r, error: null })
-      } catch (err) {
-        acc.push({ ...csvRows[i], result: null, error: err.message })
-      }
-      setBatchResults([...acc])
-      if (i < csvRows.length - 1) await new Promise(r => setTimeout(r, 200))
-    }
-    setBatchProgress({ done: csvRows.length, total: csvRows.length })
-    setBatchProcessing(false)
-  }
-
-  function exportCSV() {
-    const rows = batchResults.map((r, i) => ({
-      id: r.id || i + 1,
-      name: r.name || '',
-      classification: r.result?.classification || 'ERROR',
-      need_intensity: r.result?.need_intensity ?? '',
-      intent: r.result?.sub_scores?.intent ?? '',
-      sentiment: r.result?.sub_scores?.sentiment ?? '',
-      engagement: r.result?.sub_scores?.engagement ?? '',
-      persona: r.result?.persona || '',
-      summary: r.result?.summary || '',
-      key_quote: r.result?.key_quote || '',
-      suggested_followup: r.result?.suggested_followup || '',
-      error: r.error || '',
-      scored_at: r.result?.timestamp || ''
-    }))
-    const csv = Papa.unparse(rows)
-    const a = Object.assign(document.createElement('a'), {
-      href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })),
-      download: `lead-scores-${new Date().toISOString().slice(0, 10)}.csv`
-    })
-    a.click()
-    URL.revokeObjectURL(a.href)
-  }
-
   return (
     <div className="app-shell">
-
-      {/* Nav */}
       <nav className="nav">
         <div className="nav-logo">
           <span className="nav-logo-dot" />
           Lead Classifier
         </div>
-        <div className="mode-toggle">
-          <button className={`mode-btn ${mode === 'single' ? 'active' : ''}`}
-            onClick={() => { setMode('single'); setError(null) }}>
-            Single
-          </button>
-          <button className={`mode-btn ${mode === 'batch' ? 'active' : ''}`}
-            onClick={() => { setMode('batch'); setError(null) }}>
-            Batch
-          </button>
-        </div>
       </nav>
 
       <main className="main">
+        <div className="card">
+          <label className="field-label" htmlFor="conv">Conversation</label>
+          <span className="field-hint">Plain text, WhatsApp export, CRM note, or voice transcript JSON</span>
+          <textarea
+            id="conv"
+            value={conversation}
+            onChange={e => setConversation(e.target.value)}
+            placeholder="Paste a conversation here, or transcribe an audio file below…"
+            spellCheck={false}
+          />
 
-        {/* ── SINGLE MODE ─────────────────────────────────────── */}
-        {mode === 'single' && (
-          <>
-            <div className="card">
-              <label className="field-label" htmlFor="conv">Conversation</label>
-              <span className="field-hint">Plain text, WhatsApp export, CRM note, or voice transcript JSON</span>
-              <textarea
-                id="conv"
-                value={conversation}
-                onChange={e => setConversation(e.target.value)}
-                placeholder="Paste a conversation here, or transcribe an audio file below…"
-                spellCheck={false}
-              />
+          <hr className="divider" style={{ marginTop: 14 }} />
 
-              <hr className="divider" style={{ marginTop: 14 }} />
+          <AudioStrip onTranscript={t => { setConversation(t); setResult(null); setError(null) }} />
 
-              <AudioStrip onTranscript={t => { setConversation(t); setResult(null); setError(null) }} />
+          {error && <div className="banner banner-error" style={{ marginTop: 12 }}>{error}</div>}
 
-              {error && <div className="banner banner-error" style={{ marginTop: 12 }}>{error}</div>}
+          <div className="btn-row">
+            <button className="btn btn-primary" onClick={handleClassify} disabled={loading}>
+              {loading ? <><span className="spinner" />Classifying…</> : 'Classify lead'}
+            </button>
+            <button className="btn btn-ghost" onClick={() => { setConversation(SAMPLE); setResult(null); setError(null) }} disabled={loading}>
+              Load sample
+            </button>
+          </div>
+        </div>
 
-              <div className="btn-row">
-                <button className="btn btn-primary" onClick={handleClassify} disabled={loading}>
-                  {loading ? <><span className="spinner" />Classifying…</> : 'Classify lead'}
-                </button>
-                <button className="btn btn-ghost" onClick={() => { setConversation(SAMPLE); setResult(null); setError(null) }} disabled={loading}>
-                  Load sample
-                </button>
-              </div>
-            </div>
-
-            {result && (
-              <ResultCard
-                result={result}
-                onCopy={handleCopy}
-                copied={copied}
-                idPrefix="single"
-              />
-            )}
-          </>
+        {result && (
+          <ResultCard result={result} onCopy={handleCopy} copied={copied} />
         )}
-
-        {/* ── BATCH MODE ──────────────────────────────────────── */}
-        {mode === 'batch' && (
-          <>
-            <div className="card">
-              <label className="field-label">Upload CSV</label>
-              <span className="field-hint">Required column: conversation — optional: id, name</span>
-
-              <div className="upload-zone" onClick={() => csvInputRef.current?.click()}>
-                <input ref={csvInputRef} type="file" accept=".csv"
-                  onChange={e => e.target.files[0] && handleCSVFile(e.target.files[0])} />
-                <div className="upload-zone-label">Select CSV file</div>
-                <div className="upload-zone-hint">Click to browse or drag and drop</div>
-              </div>
-
-              {csvError && <div className="banner banner-error">{csvError}</div>}
-
-              {csvRows && (
-                <>
-                  <div className="preview-wrap">
-                    <div className="preview-label">{csvRows.length} rows — preview</div>
-                    <table className="preview-table">
-                      <thead>
-                        <tr>{Object.keys(csvRows[0]).map(k => <th key={k}>{k}</th>)}</tr>
-                      </thead>
-                      <tbody>
-                        {csvRows.slice(0, 3).map((row, i) => (
-                          <tr key={i}>{Object.values(row).map((v, j) => <td key={j}>{String(v).slice(0, 80)}</td>)}</tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {batchProcessing && (
-                    <div className="batch-progress">
-                      <div className="batch-progress-label">
-                        Classifying row {batchProgress.done + 1} of {batchProgress.total}
-                      </div>
-                      <div className="bar-track">
-                        <div className="bar-fill bar-neutral"
-                          style={{ width: `${(batchProgress.done / batchProgress.total) * 100}%` }} />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="btn-row">
-                    <button className="btn btn-primary" onClick={handleBatchClassify} disabled={batchProcessing}>
-                      {batchProcessing
-                        ? <><span className="spinner" />Processing…</>
-                        : `Classify ${csvRows.length} rows`}
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-
-            {batchResults.length > 0 && (
-              <div className="batch-results">
-                <div className="batch-results-header">
-                  <span className="batch-results-title">
-                    {batchResults.length} / {csvRows?.length ?? batchResults.length} scored
-                  </span>
-                  {!batchProcessing && (
-                    <button className="btn btn-ghost btn-sm" onClick={exportCSV}>Export CSV</button>
-                  )}
-                </div>
-                <table className="batch-table">
-                  <thead>
-                    <tr>
-                      <th>#</th>
-                      <th>Grade</th>
-                      <th>Score</th>
-                      <th>Persona</th>
-                      <th>Summary</th>
-                      <th>Note</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {batchResults.map((row, i) => (
-                      <>
-                        <tr
-                          key={i}
-                          className={`batch-row${row.error ? ' has-error' : ''}`}
-                          onClick={() => !row.error && setExpandedRow(expandedRow === i ? null : i)}
-                        >
-                          <td style={{ color: 'var(--text-3)', fontVariantNumeric: 'tabular-nums' }}>{row.id || i + 1}</td>
-                          <td>
-                            {row.result
-                              ? <span className={`classification-badge badge-${row.result.classification}`}>{row.result.classification}</span>
-                              : <span style={{ color: 'var(--text-3)' }}>—</span>}
-                          </td>
-                          <td className="batch-score-cell">{row.result?.need_intensity ?? '—'}</td>
-                          <td style={{ fontSize: '0.76rem', color: 'var(--text-2)' }}>{row.result?.persona || '—'}</td>
-                          <td className="batch-summary-cell">
-                            {row.result?.summary
-                              ? row.result.summary.slice(0, 90) + (row.result.summary.length > 90 ? '…' : '')
-                              : '—'}
-                          </td>
-                          <td className="batch-error-cell">{row.error || ''}</td>
-                        </tr>
-                        {expandedRow === i && row.result && (
-                          <tr key={`exp-${i}`}>
-                            <td colSpan={6} className="batch-expand-td">
-                              <div className="batch-expand-inner">
-                                <ResultCard
-                                  result={row.result}
-                                  onCopy={handleCopy}
-                                  copied={copied}
-                                  idPrefix={`batch-${i}`}
-                                />
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </>
-        )}
-
       </main>
     </div>
   )
