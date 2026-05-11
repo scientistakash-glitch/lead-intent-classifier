@@ -237,8 +237,8 @@ function AudioStrip({ onTranscript }) {
       setStatus('error')
       return
     }
-    if (f.size > 3 * 1024 * 1024) {
-      setNotice('File too large. Maximum 3 MB.')
+    if (f.size > 4 * 1024 * 1024) {
+      setNotice('File too large. Maximum 4 MB.')
       setStatus('error')
       return
     }
@@ -300,7 +300,7 @@ function AudioStrip({ onTranscript }) {
           <div className="audio-strip-icon"><IconMic /></div>
           <div className="audio-strip-text">
             <div className="audio-strip-main">Upload voice recording</div>
-            <div className="audio-strip-sub">MP3, M4A, WAV, WebM — up to 3 MB</div>
+            <div className="audio-strip-sub">MP3, M4A, WAV, WebM — up to 4 MB</div>
           </div>
           <div className="audio-strip-icon" style={{ marginLeft: 'auto' }}><IconUpload /></div>
         </div>
